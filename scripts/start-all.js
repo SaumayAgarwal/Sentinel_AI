@@ -1,5 +1,5 @@
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, execSync } = require('child_process');
 
 const SERVICES = [
   { name: 'USER', script: 'services/user-service/index.js', color: '\x1b[36m' },
@@ -21,7 +21,23 @@ const children = [];
 
 const gatewayPort = process.env.PORT || process.env.PORT_GATEWAY || '3009';
 
-console.log(`?? Starting SentinelAI Backend Services in Production (Gateway Port: ${gatewayPort})...`);
+console.log(`🚀 Starting SentinelAI Backend Services in Production (Gateway Port: ${gatewayPort})...`);
+
+// Ensure PostgreSQL schema (including pgvector table) is synced on boot
+if (process.env.DATABASE_URL) {
+  try {
+    console.log('🗄️  Syncing Prisma schema with PostgreSQL...');
+    execSync('npx prisma db push --skip-generate', {
+      cwd: path.join(rootDir, 'services/incident-service'),
+      env: process.env,
+      stdio: 'inherit',
+      timeout: 20000
+    });
+    console.log('✅ Prisma schema synced.');
+  } catch (err) {
+    console.warn(`⚠️  Prisma db push skipped/failed on boot: ${err.message}`);
+  }
+}
 
 SERVICES.forEach(svc => {
   const fullPath = path.join(rootDir, svc.script);

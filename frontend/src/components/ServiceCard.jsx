@@ -1,5 +1,6 @@
 import React from 'react';
 import { Server, Activity, AlertCircle, CheckCircle2, Clock, Zap, ExternalLink, ArrowRight, Database } from 'lucide-react';
+import { GATEWAY_URL } from '../services/api';
 
 export default function ServiceCard({ service, onSelectService, incidents = [] }) {
   const isHealthy = service.status === 'HEALTHY';
@@ -15,7 +16,9 @@ export default function ServiceCard({ service, onSelectService, incidents = [] }
     'inventory-service': 3004
   };
   const port = servicePorts[service.name] || 3003;
-  const serviceUrl = service.url || `http://localhost:${port}/health`;
+  const projectId = service.projectId || 'ecommerce-001';
+  const serviceId = service.serviceId || service.name;
+  const serviceUrl = `${GATEWAY_URL}/api/projects/${projectId}/services/${serviceId}/health`;
 
   // Static dependency mapping based on microservice topology
   const defaultDeps = {

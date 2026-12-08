@@ -5,7 +5,7 @@ const { createLogger, createConsumer, TOPICS, metrics } = require('@sentinelflow
 const SentinelAIAgent = require('./src/agent');
 
 const SERVICE_NAME = 'sentinel-ai';
-const PORT = process.env.PORT_AI || 3011;
+const PORT = process.env.PORT_AI || process.env.PORT_SENTINEL_AI || 3011;
 const GATEWAY_PORT = process.env.PORT_GATEWAY || 3009;
 const logger = createLogger(SERVICE_NAME);
 
@@ -45,10 +45,11 @@ const pushInvestigationToGateway = async (investigation) => {
 
 // Health & Metrics
 app.get('/health', (req, res) => {
-  const baseURL = process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1';
-  const hasKey = !!process.env.OPENAI_API_KEY;
+  const apiKey = process.env.GROQ_API_KEY || process.env.OPENAI_API_KEY || '';
+  const baseURL = process.env.GROQ_BASE_URL || process.env.OPENAI_BASE_URL || (process.env.GROQ_API_KEY ? 'https://api.groq.com/openai/v1' : 'https://api.openai.com/v1');
+  const model = process.env.GROQ_MODEL || process.env.OPENAI_MODEL || (baseURL.includes('groq.com') ? 'openai/gpt-oss-120b' : 'gpt-4o-mini');
   let llmProvider = 'deterministic-engine';
-  if (hasKey) {
+  if (apiKey) {
     if (baseURL.includes('groq.com')) llmProvider = 'groq';
     else if (baseURL.includes('openai.com')) llmProvider = 'openai';
     else llmProvider = 'openai-compatible';
@@ -58,7 +59,7 @@ app.get('/health', (req, res) => {
     service: SERVICE_NAME,
     llmProvider,
     llmBaseURL: baseURL,
-    model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+    model,
     autoRecoveryEnabled: process.env.AI_AUTO_RECOVERY_ENABLED === 'true'
   });
 });

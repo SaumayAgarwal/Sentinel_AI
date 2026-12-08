@@ -1,6 +1,8 @@
 import axios from 'axios';
 
 const GATEWAY_URL = import.meta.env.VITE_API_URL || 'http://localhost:3009';
+const isLocalhost = typeof window !== 'undefined' && ['localhost', '127.0.0.1'].includes(window.location.hostname);
+export { GATEWAY_URL };
 
 export const fetchServices = async (projectId) => {
   try {
@@ -40,6 +42,7 @@ export const simulateFailure = async (serviceName, mode, projectId) => {
     const res = await axios.post(`${GATEWAY_URL}/api/admin/failure`, { service: serviceName, mode, projectId });
     return res.data;
   } catch (err) {
+    if (!isLocalhost) throw err;
     const portMap = {
       'user-service': 3001,
       'order-service': 3002,
@@ -62,6 +65,7 @@ export const triggerRecovery = async (serviceName, projectId) => {
     const res = await axios.post(`${GATEWAY_URL}/api/admin/recovery`, { service: serviceName, projectId });
     return res.data;
   } catch (err) {
+    if (!isLocalhost) throw err;
     const portMap = {
       'user-service': 3001,
       'order-service': 3002,

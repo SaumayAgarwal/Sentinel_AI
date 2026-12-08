@@ -10,7 +10,8 @@ import {
   fetchServiceLogs, 
   fetchHistoricalIncidents,
   simulateFailure,
-  triggerRecovery 
+  triggerRecovery,
+  GATEWAY_URL 
 } from '../services/api';
 
 export default function ServiceDetailModal({ 
@@ -251,7 +252,7 @@ export default function ServiceDetailModal({
                     Targeted Chaos & SRE Controls
                   </h3>
                   <a
-                    href={`http://localhost:${port}/health`}
+                    href={`${GATEWAY_URL}/api/projects/${projectId}/services/${service.serviceId || service.name}/health`}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-xs text-cyan-400 font-mono flex items-center gap-1 hover:underline"
@@ -392,7 +393,7 @@ export default function ServiceDetailModal({
                     Prometheus Metrics Probe
                   </span>
                   <a
-                    href={`http://localhost:${port}/metrics`}
+                    href={`${GATEWAY_URL}/api/projects/${projectId}/services/${service.serviceId || service.name}/metrics`}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-xs font-mono text-cyan-400 hover:underline flex items-center gap-1"

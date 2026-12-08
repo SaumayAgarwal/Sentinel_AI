@@ -255,24 +255,41 @@ app.get('/api/metrics/sre', async (req, res) => {
   }
 });
 
-// Infrastructure health check
+// Infrastructure health check (dynamically parses DATABASE_URL, REDIS_URL, KAFKA_BROKER)
 app.get('/api/infra/status', async (req, res) => {
   const net = require('net');
   const checkPort = (host, port, timeoutMs = 1500) => {
     return new Promise((resolve) => {
+      if (!host || !port) return resolve(false);
       const socket = new net.Socket();
       socket.setTimeout(timeoutMs);
       socket.on('connect', () => { socket.destroy(); resolve(true); });
       socket.on('timeout', () => { socket.destroy(); resolve(false); });
       socket.on('error', () => { socket.destroy(); resolve(false); });
-      socket.connect(port, host);
+      socket.connect(Number(port), host);
     });
   };
 
+  const parseHostPort = (rawUrl, fallbackHost, fallbackPort) => {
+    if (!rawUrl) return { host: fallbackHost, port: fallbackPort };
+    try {
+      const normalized = rawUrl.includes('://') ? rawUrl : `tcp://${rawUrl}`;
+      const u = new URL(normalized);
+      return { host: u.hostname || fallbackHost, port: parseInt(u.port || String(fallbackPort), 10) };
+    } catch {
+      const [h, p] = rawUrl.split(',')[0].split(':');
+      return { host: h || fallbackHost, port: parseInt(p || String(fallbackPort), 10) };
+    }
+  };
+
+  const pgTarget = parseHostPort(process.env.DATABASE_URL, '127.0.0.1', 5433);
+  const redisTarget = parseHostPort(process.env.REDIS_URL, '127.0.0.1', 6379);
+  const kafkaTarget = parseHostPort(process.env.KAFKA_BROKER, '127.0.0.1', 9092);
+
   const [postgres, redis, kafka] = await Promise.all([
-    checkPort('127.0.0.1', 5433),
-    checkPort('127.0.0.1', 6379),
-    checkPort('127.0.0.1', 9092)
+    checkPort(pgTarget.host, pgTarget.port),
+    checkPort(redisTarget.host, redisTarget.port),
+    checkPort(kafkaTarget.host, kafkaTarget.port)
   ]);
 
   res.json({
@@ -548,7 +565,7 @@ app.post('/api/projects/:projectId/incidents/:incidentId/recovery', verifyIntern
 });
 
 // 11. SentinelAI Investigation Proxy Routes
-const AI_PORT_GW = process.env.PORT_AI || 3011;
+const AI_PORT_GW = process.env.PORT_AI || process.env.PORT_SENTINEL_AI || 3011;
 
 app.get('/api/ai/investigations', async (req, res) => {
   try {

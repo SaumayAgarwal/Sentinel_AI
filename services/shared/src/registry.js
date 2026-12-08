@@ -180,6 +180,7 @@ const projects = {
     name: 'Global Logistics Network',
     description: 'Fulfillment and shipping logistics cluster',
     environment: 'staging',
+    monitored: false,
     createdAt: '2026-02-01T00:00:00.000Z',
     services: [
       {

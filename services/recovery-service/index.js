@@ -166,33 +166,32 @@ const executeRecoveryProcedure = async (serviceName, incidentId, options = {}) =
               kafkaSent = true;
             } catch (e) {}
           }
-          if (!kafkaSent) {
-            try {
-              await axios.post(`http://localhost:${INCIDENT_PORT}/incidents/trigger`, {
-                eventType: 'SERVICE_RECOVERED',
+          // Always push directly via HTTP so recovery resolves incidents reliably even if Kafka consumer ACLs/lag occur
+          try {
+            await axios.post(`http://localhost:${INCIDENT_PORT}/incidents/trigger`, {
+              eventType: 'SERVICE_RECOVERED',
+              projectId,
+              serviceId: serviceName,
+              service: serviceName,
+              incidentId,
+              timestamp: new Date().toISOString()
+            }, { timeout: 3000 });
+          } catch (e) {}
+          try {
+            await axios.post(`http://localhost:${GATEWAY_PORT}/internal/push`, {
+              eventType: 'RECOVERY_SUCCESS',
+              payload: {
                 projectId,
                 serviceId: serviceName,
                 service: serviceName,
                 incidentId,
+                recoveryActionId,
+                actionType,
+                attempt,
                 timestamp: new Date().toISOString()
-              }, { timeout: 3000 });
-            } catch (e) {}
-            try {
-              await axios.post(`http://localhost:${GATEWAY_PORT}/internal/push`, {
-                eventType: 'RECOVERY_SUCCESS',
-                payload: {
-                  projectId,
-                  serviceId: serviceName,
-                  service: serviceName,
-                  incidentId,
-                  recoveryActionId,
-                  actionType,
-                  attempt,
-                  timestamp: new Date().toISOString()
-                }
-              }, { timeout: 2000 });
-            } catch (e) {}
-          }
+              }
+            }, { timeout: 2000 });
+          } catch (e) {}
           return { success: true, recoveryActionId, attempt, actionType };
         }
       } catch (err) {
@@ -206,7 +205,6 @@ const executeRecoveryProcedure = async (serviceName, incidentId, options = {}) =
         await redis.set(`recovery:${incidentId}:status`, 'FAILED', 'EX', 86400);
       } catch (e) {}
 
-      let kafkaSent = false;
       if (kafkaProducer) {
         try {
           await kafkaProducer.send(TOPICS.RECOVERY_EVENTS, {
@@ -221,24 +219,21 @@ const executeRecoveryProcedure = async (serviceName, incidentId, options = {}) =
             maxAttempts,
             timestamp: new Date().toISOString()
           });
-          kafkaSent = true;
         } catch (e) {}
       }
-      if (!kafkaSent) {
-        try {
-          await axios.post(`http://localhost:${GATEWAY_PORT}/internal/push`, {
-            eventType: 'RECOVERY_FAILED',
-            payload: {
-              projectId,
-              serviceId: serviceName,
-              service: serviceName,
-              incidentId,
-              recoveryActionId,
-              timestamp: new Date().toISOString()
-            }
-          }, { timeout: 2000 });
-        } catch (e) {}
-      }
+      try {
+        await axios.post(`http://localhost:${GATEWAY_PORT}/internal/push`, {
+          eventType: 'RECOVERY_FAILED',
+          payload: {
+            projectId,
+            serviceId: serviceName,
+            service: serviceName,
+            incidentId,
+            recoveryActionId,
+            timestamp: new Date().toISOString()
+          }
+        }, { timeout: 2000 });
+      } catch (e) {}
       return { success: false, recoveryActionId, error: `Exhausted ${maxAttempts} recovery attempts` };
     }
   } finally {

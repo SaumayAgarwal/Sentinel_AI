@@ -10,8 +10,11 @@ const GATEWAY_PORT = process.env.PORT_GATEWAY || 3009;
 const DEFAULT_PROJECT_ID = registry.DEFAULT_PROJECT_ID || 'ecommerce-001';
 const logger = createLogger(SERVICE_NAME);
 
-// Pull monitored services dynamically across ALL registered projects
-const allProjects = registry.getProjects();
+// Pull monitored services dynamically across ALL active monitored projects
+const allProjects = registry.getProjects().filter(p => {
+  const fullProj = registry.getProject(p.id);
+  return fullProj?.monitored !== false;
+});
 const registeredServices = allProjects.flatMap(p => registry.getServices(p.id));
 const TARGET_SERVICES = registeredServices.map(s => ({
   projectId: s.projectId,
@@ -231,9 +234,14 @@ const checkServiceHealth = async (target) => {
   }
 };
 
+let isCheckingHealth = false;
 const runHealthChecks = async () => {
-  for (const target of TARGET_SERVICES) {
-    await checkServiceHealth(target);
+  if (isCheckingHealth) return;
+  isCheckingHealth = true;
+  try {
+    await Promise.all(TARGET_SERVICES.map(target => checkServiceHealth(target)));
+  } finally {
+    isCheckingHealth = false;
   }
 };
 

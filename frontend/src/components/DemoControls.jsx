@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Play, AlertTriangle, ShieldCheck, Flame, Clock, RefreshCw, ExternalLink } from 'lucide-react';
-import { simulateFailure, triggerRecovery } from '../services/api';
+import { simulateFailure, triggerRecovery, GATEWAY_URL } from '../services/api';
 
 export default function DemoControls({ onActionTriggered, disabled = false, projectId = 'ecommerce-001' }) {
   const isBanking = projectId === 'banking-001';
@@ -42,7 +42,7 @@ export default function DemoControls({ onActionTriggered, disabled = false, proj
     'notification-service': 3025
   };
   const currentPort = servicePorts[selectedService] || (isBanking ? 3023 : 3003);
-  const currentUrl = `http://localhost:${currentPort}/health`;
+  const currentUrl = `${GATEWAY_URL}/api/projects/${projectId}/services/${selectedService}/health`;
 
   const handleSimulate = async (mode) => {
     setLoading(true);

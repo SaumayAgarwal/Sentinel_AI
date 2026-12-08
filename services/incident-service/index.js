@@ -170,7 +170,7 @@ const pushToGateway = async (eventType, payload) => {
 
 // ─── Kafka publish (with HTTP fallback to gateway) ───────────────────────────
 const RECOVERY_PORT = process.env.PORT_RECOVERY || 3007;
-const AI_PORT = process.env.PORT_AI || 3011;
+const AI_PORT = process.env.PORT_AI || process.env.PORT_SENTINEL_AI || 3011;
 
 const publishIncidentEvent = async (eventType, incident) => {
   const payload = {
@@ -248,32 +248,103 @@ const appendTimelineToExisting = async (incidentId, newEntry) => {
   }
 };
 
-const createIncident = async (eventData) => {
-  const serviceName = eventData.service || eventData.serviceId;
-  const projectId = eventData.projectId || registry.DEFAULT_PROJECT_ID || 'ecommerce-001';
-  const dedupKey = `${projectId}:${serviceName}`;
+const getDedupKey = (projectId, serviceName) => {
+  const normProject = (projectId || registry.DEFAULT_PROJECT_ID || 'ecommerce-001').toString().trim();
+  const normService = (serviceName || '').toString().toLowerCase().trim();
+  return `${normProject}:${normService}`;
+};
 
-  // 1. Deduplication: check in-memory first (always works)
-  if (activeIncidentMap.has(dedupKey) || activeIncidentMap.has(serviceName)) {
-    const existingId = activeIncidentMap.get(dedupKey) || activeIncidentMap.get(serviceName);
-    logger.info(`Updating active incident timeline for ${serviceName} (${projectId}) (active: ${existingId})`);
-    if (dbAvailable && prisma && existingId && !existingId.startsWith('inc-pending-')) {
-      await appendTimelineToExisting(existingId, {
-        timestamp: new Date().toISOString(),
-        event: 'Health Check Failed',
-        details: eventData.error || `Repeated consecutive failure check recorded`
-      });
+const clearActiveIncidentTracking = async (serviceName, projectId = null) => {
+  if (!serviceName) return;
+  const rawService = serviceName.toString().trim();
+  const normalizedService = rawService.toLowerCase();
+  const suffix = `:${normalizedService}`;
+
+  activeIncidentMap.delete(rawService);
+  activeIncidentMap.delete(normalizedService);
+
+  if (projectId) {
+    activeIncidentMap.delete(getDedupKey(projectId, rawService));
+  } else {
+    for (const key of Array.from(activeIncidentMap.keys())) {
+      if (key.toLowerCase().endsWith(suffix)) {
+        activeIncidentMap.delete(key);
+      }
     }
-    return;
   }
 
-  // 2. Also check Redis if available
   if (redisAvailable && redis) {
     try {
-      const existing = (await redis.get(`incident:active:${dedupKey}`)) || (await redis.get(`incident:active:${serviceName}`));
-      if (existing) {
+      const keysToDelete = [
+        `incident:active:${rawService}`,
+        `incident:active:${normalizedService}`
+      ];
+      if (projectId) {
+        keysToDelete.push(`incident:active:${getDedupKey(projectId, rawService)}`);
+      } else {
+        const matchedKeys = await redis.keys(`incident:active:*:${rawService}`);
+        const matchedLowerKeys = normalizedService !== rawService
+          ? await redis.keys(`incident:active:*:${normalizedService}`)
+          : [];
+        keysToDelete.push(...matchedKeys, ...matchedLowerKeys);
+      }
+      const uniqueKeys = [...new Set(keysToDelete)];
+      if (uniqueKeys.length > 0) {
+        await redis.del(...uniqueKeys);
+      }
+    } catch (err) {}
+  }
+};
+
+const createIncident = async (eventData) => {
+  const serviceName = eventData.service || eventData.serviceId;
+  if (!serviceName) return;
+  const projectId = eventData.projectId || registry.DEFAULT_PROJECT_ID || 'ecommerce-001';
+  const dedupKey = getDedupKey(projectId, serviceName);
+
+  // Verify whether a cached incident ID is actually still open in PostgreSQL
+  const verifyStillActiveInDb = async (cachedId) => {
+    if (!cachedId) return false;
+    if (cachedId.startsWith('inc-pending-')) return true;
+    if (!dbAvailable || !prisma) return true;
+    try {
+      const existing = await prisma.incident.findUnique({
+        where: { id: cachedId },
+        select: { id: true, status: true }
+      });
+      if (!existing || existing.status === 'RESOLVED' || existing.status === 'FAILED') {
+        await clearActiveIncidentTracking(serviceName, projectId);
+        return false;
+      }
+      return true;
+    } catch {
+      return true;
+    }
+  };
+
+  // 1. Deduplication: check project-scoped in-memory map first
+  if (activeIncidentMap.has(dedupKey)) {
+    const existingId = activeIncidentMap.get(dedupKey);
+    if (await verifyStillActiveInDb(existingId)) {
+      logger.info(`Updating active incident timeline for ${serviceName} (${projectId}) (active: ${existingId})`);
+      if (dbAvailable && prisma && existingId && !existingId.startsWith('inc-pending-')) {
+        await appendTimelineToExisting(existingId, {
+          timestamp: new Date().toISOString(),
+          event: 'Health Check Failed',
+          details: eventData.error || `Repeated consecutive failure check recorded`
+        });
+      }
+      return;
+    }
+  }
+
+  // 2. Also check Redis if available (project-scoped)
+  if (redisAvailable && redis) {
+    try {
+      const existing = await redis.get(`incident:active:${dedupKey}`);
+      if (existing && (await verifyStillActiveInDb(existing))) {
         activeIncidentMap.set(dedupKey, existing); // Sync in-memory
-        logger.info(`Updating active incident timeline for ${serviceName} via Redis (active: ${existing})`);
+        logger.info(`Updating active incident timeline for ${serviceName} (${projectId}) via Redis (active: ${existing})`);
         if (dbAvailable && prisma) {
           await appendTimelineToExisting(existing, {
             timestamp: new Date().toISOString(),
@@ -306,7 +377,7 @@ const createIncident = async (eventData) => {
         if (redisAvailable && redis) {
           await redis.set(`incident:active:${dedupKey}`, openInc.id, 'EX', 86400);
         }
-        logger.info(`Updating active incident timeline for ${serviceName} via DB (existing OPEN: ${openInc.id})`);
+        logger.info(`Updating active incident timeline for ${serviceName} (${projectId}) via DB (existing OPEN: ${openInc.id})`);
         await appendTimelineToExisting(openInc.id, {
           timestamp: new Date().toISOString(),
           event: 'Health Check Failed',
@@ -321,7 +392,7 @@ const createIncident = async (eventData) => {
 
   // Synchronously lock map BEFORE starting async creation to prevent race conditions
   const tempLockId = `inc-pending-${Date.now()}`;
-  activeIncidentMap.set(serviceName, tempLockId);
+  activeIncidentMap.set(dedupKey, tempLockId);
 
   const now = new Date();
   const firstFailTs = eventData.firstFailureTimestamp
@@ -358,7 +429,6 @@ const createIncident = async (eventData) => {
   };
 
   if (!dbAvailable || !prisma) {
-    activeIncidentMap.delete(serviceName);
     activeIncidentMap.delete(dedupKey);
     logger.error('❌ Cannot create incident: PostgreSQL database is unavailable.');
     throw new Error('PostgreSQL database dependency unavailable');
@@ -381,40 +451,61 @@ const createIncident = async (eventData) => {
       }
     });
   } catch (err) {
-    activeIncidentMap.delete(serviceName);
     activeIncidentMap.delete(dedupKey);
     logger.error(`Prisma create failed: ${err.message}`);
     throw err;
   }
 
-  // Register final incident ID in in-memory map and Redis
-  activeIncidentMap.set(serviceName, incident.id);
+  // Register final incident ID in project-scoped in-memory map and Redis
   activeIncidentMap.set(dedupKey, incident.id);
   if (redisAvailable && redis) {
     try {
-      await redis.set(`incident:active:${serviceName}`, incident.id, 'EX', 86400);
       await redis.set(`incident:active:${dedupKey}`, incident.id, 'EX', 86400);
     } catch (err) {
       logger.warn(`Redis set failed: ${err.message}`);
     }
   }
 
-  logger.info(`INCIDENT CREATED [${incident.id}] for ${serviceName} (${incident.severity})`);
+  logger.info(`INCIDENT CREATED [${incident.id}] for ${serviceName} (${projectId}, ${incident.severity})`);
   await publishIncidentEvent('INCIDENT_CREATED', incident);
 };
 
-const resolveIncident = async (serviceName) => {
+const resolveIncident = async (serviceName, projectId = null) => {
   if (!serviceName) return;
-  const rawService = serviceName;
-  const normalizedService = serviceName.toLowerCase().trim();
+  const rawService = serviceName.toString().trim();
+  const normalizedService = rawService.toLowerCase();
+  const dedupKey = projectId ? getDedupKey(projectId, rawService) : null;
 
-  const incidentId = activeIncidentMap.get(rawService) || activeIncidentMap.get(normalizedService);
+  let incidentId = dedupKey ? activeIncidentMap.get(dedupKey) : null;
+  if (!incidentId) {
+    incidentId = activeIncidentMap.get(rawService) || activeIncidentMap.get(normalizedService);
+  }
+  if (!incidentId && !projectId) {
+    const suffix = `:${normalizedService}`;
+    for (const [key, val] of activeIncidentMap.entries()) {
+      if (key.toLowerCase().endsWith(suffix)) {
+        incidentId = val;
+        break;
+      }
+    }
+  }
 
   // Also try Redis
   let redisId = null;
   if (redisAvailable && redis) {
     try {
-      redisId = (await redis.get(`incident:active:${rawService}`)) || (await redis.get(`incident:active:${normalizedService}`));
+      if (dedupKey) {
+        redisId = await redis.get(`incident:active:${dedupKey}`);
+      }
+      if (!redisId) {
+        redisId = (await redis.get(`incident:active:${rawService}`)) || (await redis.get(`incident:active:${normalizedService}`));
+      }
+      if (!redisId && !projectId) {
+        const matchedKeys = await redis.keys(`incident:active:*:${normalizedService}`);
+        if (matchedKeys.length > 0) {
+          redisId = await redis.get(matchedKeys[0]);
+        }
+      }
     } catch (err) {}
   }
 
@@ -423,16 +514,19 @@ const resolveIncident = async (serviceName) => {
   // If no ID in map/Redis, check DB for any open incident
   if (!resolveId && dbAvailable && prisma) {
     try {
+      const whereClause = {
+        OR: [
+          { serviceId: { equals: rawService, mode: 'insensitive' } },
+          { serviceName: { equals: rawService, mode: 'insensitive' } },
+          { serviceId: { equals: normalizedService, mode: 'insensitive' } },
+          { serviceName: { equals: normalizedService, mode: 'insensitive' } }
+        ],
+        status: { in: ['OPEN', 'ACKNOWLEDGED', 'INVESTIGATING', 'RECOVERING'] }
+      };
+      if (projectId) whereClause.projectId = projectId;
+
       const openInc = await prisma.incident.findFirst({
-        where: {
-          OR: [
-            { serviceId: { equals: rawService, mode: 'insensitive' } },
-            { serviceName: { equals: rawService, mode: 'insensitive' } },
-            { serviceId: { equals: normalizedService, mode: 'insensitive' } },
-            { serviceName: { equals: normalizedService, mode: 'insensitive' } }
-          ],
-          status: { in: ['OPEN', 'ACKNOWLEDGED', 'INVESTIGATING', 'RECOVERING'] }
-        },
+        where: whereClause,
         orderBy: { createdAt: 'desc' }
       });
       if (openInc) resolveId = openInc.id;
@@ -440,6 +534,7 @@ const resolveIncident = async (serviceName) => {
   }
 
   if (!resolveId) {
+    await clearActiveIncidentTracking(rawService, projectId);
     logger.info(`No active incident found for ${serviceName} to resolve`);
     return;
   }
@@ -457,15 +552,16 @@ const resolveIncident = async (serviceName) => {
 
   // Fallback if not found in DB but resolveId exists
   if (!incident && resolveId) {
-    incident = { id: resolveId, serviceName, status: 'OPEN', timeline: [] };
+    incident = { id: resolveId, projectId: projectId || 'ecommerce-001', serviceName, status: 'OPEN', timeline: [] };
   }
 
   if (!incident) {
     logger.warn(`Could not find incident to resolve for ${serviceName}`);
-    activeIncidentMap.delete(rawService);
-    activeIncidentMap.delete(normalizedService);
+    await clearActiveIncidentTracking(rawService, projectId);
     return;
   }
+
+  const effectiveProjectId = projectId || incident.projectId || null;
 
   const updatedTimeline = Array.isArray(incident.timeline) ? [...incident.timeline] : [];
   updatedTimeline.push(
@@ -486,35 +582,31 @@ const resolveIncident = async (serviceName) => {
       // Resolve target incident
       updatedIncident = await prisma.incident.update({
         where: { id: resolveId },
-        data: { status: 'RESOLVED', resolvedAt: new Date(), timeline: updatedTimeline }
+        data: { status: 'RESOLVED', recoveryStatus: 'SUCCESS', resolvedAt: new Date(), timeline: updatedTimeline }
       });
-      // Also resolve any leftover open incidents for this service to avoid orphaned state
+      // Also resolve any leftover open incidents for this service/project to avoid orphaned state
+      const resolveWhere = {
+        OR: [
+          { serviceId: { equals: rawService, mode: 'insensitive' } },
+          { serviceName: { equals: rawService, mode: 'insensitive' } },
+          { serviceId: { equals: normalizedService, mode: 'insensitive' } },
+          { serviceName: { equals: normalizedService, mode: 'insensitive' } }
+        ],
+        status: { in: ['OPEN', 'ACKNOWLEDGED', 'INVESTIGATING', 'RECOVERING'] }
+      };
+      if (effectiveProjectId) resolveWhere.projectId = effectiveProjectId;
+
       await prisma.incident.updateMany({
-        where: {
-          OR: [
-            { serviceId: { equals: rawService, mode: 'insensitive' } },
-            { serviceName: { equals: rawService, mode: 'insensitive' } },
-            { serviceId: { equals: normalizedService, mode: 'insensitive' } },
-            { serviceName: { equals: normalizedService, mode: 'insensitive' } }
-          ],
-          status: { in: ['OPEN', 'ACKNOWLEDGED', 'INVESTIGATING', 'RECOVERING'] }
-        },
-        data: { status: 'RESOLVED', resolvedAt: new Date() }
+        where: resolveWhere,
+        data: { status: 'RESOLVED', recoveryStatus: 'SUCCESS', resolvedAt: new Date() }
       });
     } catch (err) {
       logger.warn(`Prisma update failed: ${err.message}`);
     }
   }
 
-  // Clear active incident tracking
-  activeIncidentMap.delete(rawService);
-  activeIncidentMap.delete(normalizedService);
-  if (redisAvailable && redis) {
-    try {
-      await redis.del(`incident:active:${rawService}`);
-      await redis.del(`incident:active:${normalizedService}`);
-    } catch (err) {}
-  }
+  // Clear active incident tracking across all keys for this service/project
+  await clearActiveIncidentTracking(rawService, effectiveProjectId);
 
   logger.info(`INCIDENT RESOLVED [${incident.id}] for ${serviceName}`);
   await publishIncidentEvent('INCIDENT_RESOLVED', updatedIncident);
@@ -523,13 +615,13 @@ const resolveIncident = async (serviceName) => {
 const processMessage = async (topic, message) => {
   if (topic === TOPICS.SERVICE_EVENTS) {
     if (message.eventType === 'SERVICE_RECOVERED') {
-      await resolveIncident(message.service);
+      await resolveIncident(message.service, message.projectId);
     } else if (['SERVICE_DOWN', 'HIGH_ERROR_RATE', 'HIGH_LATENCY'].includes(message.eventType)) {
       await createIncident(message);
     }
   } else if (topic === TOPICS.RECOVERY_EVENTS) {
     if (message.eventType === 'RECOVERY_SUCCESS' && message.service) {
-      await resolveIncident(message.service);
+      await resolveIncident(message.service, message.projectId);
     }
   }
 };
@@ -1074,14 +1166,16 @@ app.post('/projects/:projectId/incidents/:incidentId/embed', async (req, res) =>
   }
 });
 
-// Called by monitoring-service via HTTP when Kafka is unavailable
+// Called by monitoring-service via HTTP alongside Kafka
 app.post('/incidents/trigger', async (req, res) => {
   const eventData = req.body;
   try {
     if (eventData.eventType === 'SERVICE_RECOVERED') {
-      await resolveIncident(eventData.service);
+      await resolveIncident(eventData.service || eventData.serviceId, eventData.projectId);
     } else if (eventData.eventType === 'RECOVERY_ATTEMPT') {
-      const activeId = activeIncidentMap.get(eventData.service);
+      const targetService = eventData.service || eventData.serviceId;
+      const dedupKey = getDedupKey(eventData.projectId, targetService);
+      const activeId = activeIncidentMap.get(dedupKey) || activeIncidentMap.get(targetService) || eventData.incidentId;
       if (activeId && dbAvailable && prisma && !activeId.startsWith('inc-pending-')) {
         await appendTimelineToExisting(activeId, {
           timestamp: new Date().toISOString(),
