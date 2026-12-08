@@ -13,9 +13,11 @@ const logger = createLogger(SERVICE_NAME);
 // ─── Prisma (PostgreSQL) ─────────────────────────────────────────────────────
 let prisma = null;
 let dbAvailable = false;
+let lastDbError = null;
 try {
   prisma = new PrismaClient({ log: [] });
 } catch (e) {
+  lastDbError = e.message;
   logger.warn(`Prisma client init failed: ${e.message}`);
 }
 
@@ -26,6 +28,7 @@ const testDb = async (retries = 5, delayMs = 2000) => {
     try {
       await prisma.$queryRaw`SELECT 1`;
       dbAvailable = true;
+      lastDbError = null;
       logger.info('PostgreSQL: CONNECTED');
       try {
         await prisma.$executeRawUnsafe('CREATE EXTENSION IF NOT EXISTS vector;');
@@ -77,11 +80,12 @@ const testDb = async (retries = 5, delayMs = 2000) => {
       return;
     } catch (err) {
       dbAvailable = false;
+      lastDbError = (err.message || 'DB connection failed').replace(/:[^:@\s]+@/g, ':***@').split('\n').slice(0, 3).join(' ');
       if (attempt < retries) {
-        logger.warn(`PostgreSQL connection attempt ${attempt}/${retries} failed (${err.message}). Retrying in ${delayMs}ms...`);
+        logger.warn(`PostgreSQL connection attempt ${attempt}/${retries} failed (${lastDbError}). Retrying in ${delayMs}ms...`);
         await new Promise(r => setTimeout(r, delayMs));
       } else {
-        logger.error(`❌ PostgreSQL is UNAVAILABLE: ${err.message}`);
+        logger.error(`❌ PostgreSQL is UNAVAILABLE: ${lastDbError}`);
       }
     }
   }
@@ -471,6 +475,10 @@ const createIncident = async (eventData) => {
     metadata: eventData
   };
 
+  if (!dbAvailable) {
+    await testDb(1, 0);
+  }
+
   if (!dbAvailable || !prisma) {
     activeIncidentMap.delete(dedupKey);
     logger.error('❌ Cannot create incident: PostgreSQL database is unavailable.');
@@ -735,7 +743,14 @@ app.use((req, res, next) => {
   next();
 });
 
-app.get('/health', (req, res) => res.json({ status: 'UP', service: SERVICE_NAME, dbAvailable, redisAvailable }));
+app.get('/health', (req, res) => res.json({
+  status: 'UP',
+  service: SERVICE_NAME,
+  dbAvailable,
+  dbConfigured: Boolean(process.env.DATABASE_URL),
+  dbError: lastDbError,
+  redisAvailable
+}));
 
 app.get('/metrics', async (req, res) => {
   res.set('Content-Type', metrics.register.contentType);

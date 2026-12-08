@@ -287,21 +287,31 @@ app.get('/api/infra/status', async (req, res) => {
     }
   };
 
-  const pgTarget = parseHostPort(process.env.DATABASE_URL, '127.0.0.1', 5433);
+  const pgTarget = parseHostPort(process.env.DATABASE_URL, '127.0.0.1', process.env.DATABASE_URL ? 5432 : 5433);
   const redisTarget = parseHostPort(process.env.REDIS_URL, '127.0.0.1', 6379);
   const kafkaActive = isKafkaEnabled();
   const kafkaTarget = parseHostPort(process.env.KAFKA_BROKER, '127.0.0.1', 9092);
 
-  const [postgres, redis, kafka] = await Promise.all([
-    checkPort(pgTarget.host, pgTarget.port),
-    checkPort(redisTarget.host, redisTarget.port),
-    kafkaActive ? checkPort(kafkaTarget.host, kafkaTarget.port) : Promise.resolve(false)
+  const [postgresPortOk, redisPortOk, kafkaPortOk, incHealth, aiHealth] = await Promise.all([
+    checkPort(pgTarget.host, pgTarget.port, 3000),
+    checkPort(redisTarget.host, redisTarget.port, 2500),
+    kafkaActive ? checkPort(kafkaTarget.host, kafkaTarget.port, 2500) : Promise.resolve(false),
+    axios.get(`http://localhost:${INCIDENT_PORT_GW}/health`, { timeout: 2000 }).then(r => r.data).catch(() => null),
+    axios.get(`http://localhost:${AI_PORT_GW}/health`, { timeout: 2000 }).then(r => r.data).catch(() => null)
   ]);
 
+  const pgConnected = incHealth ? Boolean(incHealth.dbAvailable) : postgresPortOk;
+
   res.json({
-    postgres: postgres ? 'CONNECTED' : 'DISCONNECTED',
-    redis: redis ? 'CONNECTED' : 'DISCONNECTED',
-    kafka: !kafkaActive ? 'HTTP_FALLBACK' : (kafka ? 'CONNECTED' : 'DISCONNECTED')
+    postgres: pgConnected ? 'CONNECTED' : 'DISCONNECTED',
+    redis: redisPortOk ? 'CONNECTED' : 'DISCONNECTED',
+    kafka: !kafkaActive ? 'HTTP_FALLBACK' : (kafkaPortOk ? 'CONNECTED' : 'DISCONNECTED'),
+    details: {
+      dbConfigured: incHealth?.dbConfigured ?? Boolean(process.env.DATABASE_URL),
+      dbError: pgConnected ? null : (incHealth?.dbError || null),
+      llmProvider: aiHealth?.llmProvider || 'unknown',
+      llmModel: aiHealth?.model || null
+    }
   });
 });
 
