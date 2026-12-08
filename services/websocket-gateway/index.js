@@ -4,7 +4,7 @@ const http = require('http');
 const { Server } = require('socket.io');
 const cors = require('cors');
 const axios = require('axios');
-const { createLogger, createConsumer, TOPICS, metrics, registry, logStore } = require('@sentinelflow/shared');
+const { createLogger, createConsumer, isKafkaEnabled, TOPICS, metrics, registry, logStore } = require('@sentinelflow/shared');
 
 
 const SERVICE_NAME = 'websocket-gateway';
@@ -111,6 +111,11 @@ app.post('/internal/push', (req, res) => {
     case 'AI_INVESTIGATION_UPDATED': {
       pushEvent('AI_INVESTIGATION', payload);
       io.emit('ai:investigation', payload);
+      break;
+    }
+    case 'NOTIFICATION_EVENT': {
+      pushEvent('NOTIFICATION_EVENT', payload);
+      io.emit('notification:new', payload);
       break;
     }
     default: {
@@ -284,18 +289,19 @@ app.get('/api/infra/status', async (req, res) => {
 
   const pgTarget = parseHostPort(process.env.DATABASE_URL, '127.0.0.1', 5433);
   const redisTarget = parseHostPort(process.env.REDIS_URL, '127.0.0.1', 6379);
+  const kafkaActive = isKafkaEnabled();
   const kafkaTarget = parseHostPort(process.env.KAFKA_BROKER, '127.0.0.1', 9092);
 
   const [postgres, redis, kafka] = await Promise.all([
     checkPort(pgTarget.host, pgTarget.port),
     checkPort(redisTarget.host, redisTarget.port),
-    checkPort(kafkaTarget.host, kafkaTarget.port)
+    kafkaActive ? checkPort(kafkaTarget.host, kafkaTarget.port) : Promise.resolve(false)
   ]);
 
   res.json({
     postgres: postgres ? 'CONNECTED' : 'DISCONNECTED',
     redis: redis ? 'CONNECTED' : 'DISCONNECTED',
-    kafka: kafka ? 'CONNECTED' : 'DISCONNECTED'
+    kafka: !kafkaActive ? 'HTTP_FALLBACK' : (kafka ? 'CONNECTED' : 'DISCONNECTED')
   });
 });
 

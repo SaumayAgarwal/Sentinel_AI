@@ -1,9 +1,11 @@
 require('dotenv').config({ path: '../../.env' });
 const express = require('express');
+const axios = require('axios');
 const { createLogger, createProducer, createConsumer, createRedisClient, TOPICS, metrics } = require('@sentinelflow/shared');
 
 const SERVICE_NAME = 'notification-service';
 const PORT = process.env.PORT_NOTIFICATION || 3008;
+const GATEWAY_PORT = process.env.PORT_GATEWAY || 3009;
 const logger = createLogger(SERVICE_NAME);
 const redis = createRedisClient(logger);
 
@@ -20,13 +22,20 @@ const sendNotification = async (notification) => {
     logger.error(`Redis lpush failed: ${err.message}`);
   }
 
-  // Publish to notification-events topic
+  // Publish to notification-events topic or push to gateway via HTTP
   if (kafkaProducer) {
     try {
       await kafkaProducer.send(TOPICS.NOTIFICATION_EVENTS, notification);
     } catch (err) {
       logger.error(`Kafka publish notification failed: ${err.message}`);
     }
+  } else {
+    try {
+      await axios.post(`http://localhost:${GATEWAY_PORT}/internal/push`, {
+        eventType: 'NOTIFICATION_EVENT',
+        payload: notification
+      }, { timeout: 2000 });
+    } catch (e) {}
   }
 };
 
@@ -86,6 +95,41 @@ app.get('/notifications', async (req, res) => {
     return res.json({ notifications });
   } catch (err) {
     return res.status(503).json({ error: `Redis dependency unavailable: ${err.message}` });
+  }
+});
+
+// Direct HTTP notification endpoint when running without Kafka
+app.post('/internal/notify', async (req, res) => {
+  const { eventType, incident, payload } = req.body || {};
+  try {
+    if (eventType === 'INCIDENT_CREATED' && incident) {
+      await sendNotification({
+        id: `notif-${Date.now()}`,
+        type: 'INCIDENT_ALERT',
+        title: `🚨 Incident Created: ${incident.serviceName || incident.serviceId}`,
+        message: `${incident.type} detected on ${incident.serviceName || incident.serviceId}. Severity: ${incident.severity}. Status: ${incident.status}`,
+        severity: incident.severity || 'HIGH',
+        service: incident.serviceName || incident.serviceId,
+        projectId: incident.projectId || 'ecommerce-001',
+        timestamp: new Date().toISOString()
+      });
+    } else if (eventType === 'INCIDENT_RESOLVED' && incident) {
+      await sendNotification({
+        id: `notif-${Date.now()}`,
+        type: 'INCIDENT_RESOLVED',
+        title: `✅ Incident Resolved: ${incident.serviceName || incident.serviceId}`,
+        message: `Service ${incident.serviceName || incident.serviceId} has fully recovered. Incident status marked RESOLVED.`,
+        severity: 'LOW',
+        service: incident.serviceName || incident.serviceId,
+        projectId: incident.projectId || 'ecommerce-001',
+        timestamp: new Date().toISOString()
+      });
+    } else if (payload) {
+      await sendNotification(payload);
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 

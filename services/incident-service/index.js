@@ -170,6 +170,7 @@ const pushToGateway = async (eventType, payload) => {
 
 // ─── Kafka publish (with HTTP fallback to gateway) ───────────────────────────
 const RECOVERY_PORT = process.env.PORT_RECOVERY || 3007;
+const NOTIFICATION_PORT = process.env.PORT_NOTIFICATION || 3008;
 const AI_PORT = process.env.PORT_AI || process.env.PORT_SENTINEL_AI || 3011;
 
 const publishIncidentEvent = async (eventType, incident) => {
@@ -213,6 +214,15 @@ const publishIncidentEvent = async (eventType, incident) => {
 
   // Always push to Gateway via HTTP for instantaneous real-time UI updates
   await pushToGateway(eventType, incident);
+
+  // Dispatch directly to notification-service when Kafka is disabled
+  if (!kafkaProducer && (eventType === 'INCIDENT_CREATED' || eventType === 'INCIDENT_RESOLVED')) {
+    axios.post(
+      `http://localhost:${NOTIFICATION_PORT}/internal/notify`,
+      { eventType, incident },
+      { timeout: 2000 }
+    ).catch(() => {});
+  }
 
   // Trigger recovery for high/critical incidents directly
   if (eventType === 'INCIDENT_CREATED' && incident && ['CRITICAL', 'HIGH'].includes(incident.severity)) {

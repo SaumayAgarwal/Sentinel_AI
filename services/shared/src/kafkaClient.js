@@ -4,6 +4,12 @@ const { v4: uuidv4 } = require('uuid');
 const broker = process.env.KAFKA_BROKER || '127.0.0.1:9092';
 const clientId = process.env.KAFKA_CLIENT_ID || 'sentinelflow';
 
+const isKafkaEnabled = () => {
+  if (process.env.KAFKA_ENABLED === 'false') return false;
+  if (process.env.NODE_ENV === 'production' && !process.env.KAFKA_BROKER) return false;
+  return true;
+};
+
 // Build SASL config if credentials are provided (Redpanda Cloud, Confluent, Upstash, etc.)
 const saslConfig = process.env.KAFKA_SASL_USERNAME ? {
   mechanism: (process.env.KAFKA_SASL_MECHANISM || 'scram-sha-256').toLowerCase(),
@@ -93,6 +99,9 @@ const retryWithBackoff = async (fn, maxRetries, logger, eventId) => {
 };
 
 const initTopics = async (logger) => {
+  if (!isKafkaEnabled()) {
+    throw new Error('Kafka disabled (running in direct HTTP event mode)');
+  }
   const admin = kafka.admin();
   try {
     await admin.connect();
@@ -116,6 +125,9 @@ const initTopics = async (logger) => {
 };
 
 const createProducer = async (logger) => {
+  if (!isKafkaEnabled()) {
+    throw new Error('Kafka disabled (running in direct HTTP event mode)');
+  }
   const producer = kafka.producer({
     allowAutoTopicCreation: true,
     idempotent: false
@@ -139,6 +151,9 @@ const createProducer = async (logger) => {
 };
 
 const createConsumer = async (groupId, topics, onMessage, logger) => {
+  if (!isKafkaEnabled()) {
+    throw new Error('Kafka disabled (running in direct HTTP event mode)');
+  }
   const consumer = kafka.consumer({ groupId });
   await consumer.connect();
   if (logger) logger.info(`Kafka Consumer [${groupId}]: CONNECTED`);
@@ -168,6 +183,7 @@ const createConsumer = async (groupId, topics, onMessage, logger) => {
 module.exports = {
   kafka,
   TOPICS,
+  isKafkaEnabled,
   initTopics,
   createProducer,
   createConsumer,
