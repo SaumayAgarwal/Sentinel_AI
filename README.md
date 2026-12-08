@@ -1,13 +1,3 @@
----
-title: SentinelAI Backend
-emoji: 🛡️
-colorFrom: cyan
-colorTo: purple
-sdk: docker
-app_port: 7860
-pinned: false
----
-
 # SentinelAI — Autonomous AIOps & Incident Intelligence Platform
 
 > **SentinelAI** is the AI-powered product layer built on top of **SentinelFlow**, an event-driven distributed platform for real-time microservice monitoring, automated incident management, and autonomous recovery. Built with Node.js microservices, Apache Kafka (KRaft mode), Redis, PostgreSQL, Prisma, Socket.IO, and React.

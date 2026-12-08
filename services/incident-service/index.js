@@ -30,13 +30,38 @@ const testDb = async (retries = 5, delayMs = 2000) => {
       try {
         await prisma.$executeRawUnsafe('CREATE EXTENSION IF NOT EXISTS vector;');
         logger.info('PostgreSQL: pgvector extension is ENABLED');
-        try {
-          await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS incident_embedding_vector_idx ON "IncidentEmbedding" USING hnsw (embedding vector_cosine_ops);');
-        } catch (idxErr) {
-          // HNSW index created or non-critical
-        }
       } catch (vecErr) {
         logger.warn(`PostgreSQL pgvector extension unavailable (${vecErr.message}). Semantic RAG will fallback to RAG V1.`);
+      }
+
+      // Auto-sync Prisma schema on first boot if Incident table does not exist yet
+      try {
+        const reg = await prisma.$queryRawUnsafe(`SELECT to_regclass('public."Incident"') AS tbl`);
+        if (!reg?.[0]?.tbl) {
+          logger.info('PostgreSQL: Incident table missing — running prisma db push...');
+          const { exec } = require('child_process');
+          const path = require('path');
+          await new Promise((resolve, reject) => {
+            exec('npx --no-install prisma db push --skip-generate', {
+              cwd: path.join(__dirname),
+              env: process.env,
+              timeout: 30000
+            }, (err, stdout, stderr) => {
+              if (stdout) logger.info(stdout.trim());
+              if (err) reject(new Error(stderr || err.message));
+              else resolve();
+            });
+          });
+          logger.info('PostgreSQL: Prisma schema initialized.');
+        }
+      } catch (pushErr) {
+        logger.warn(`PostgreSQL auto schema sync notice: ${pushErr.message}`);
+      }
+
+      try {
+        await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS incident_embedding_vector_idx ON "IncidentEmbedding" USING hnsw (embedding vector_cosine_ops);');
+      } catch (idxErr) {
+        // HNSW index created or non-critical
       }
 
       // Auto-resolve any stale open incidents on boot so fresh failures generate incidents cleanly

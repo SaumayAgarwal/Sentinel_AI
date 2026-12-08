@@ -1,0 +1,43 @@
+services:
+  - type: web
+    name: sentinelai-backend
+    runtime: node
+    plan: free
+    buildCommand: npm install --omit=dev && npm run db:generate
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SINGLE_PROCESS
+        value: "true"
+      - key: KAFKA_ENABLED
+        value: "false"
+      - key: AI_AUTO_RECOVERY_ENABLED
+        value: "true"
+      - key: AI_CONFIDENCE_THRESHOLD
+        value: "0.75"
+      - key: AI_RAG_ENABLED
+        value: "true"
+      - key: AI_RAG_V2_ENABLED
+        value: "true"
+      - key: AI_EMBEDDING_PROVIDER
+        value: local
+      - key: GROQ_BASE_URL
+        value: https://api.groq.com/openai/v1
+      - key: OPENAI_BASE_URL
+        value: https://api.groq.com/openai/v1
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b
+      - key: OPENAI_MODEL
+        value: openai/gpt-oss-120b
+      - key: PORT_AI
+        value: "3011"
+      - key: DATABASE_URL
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: REDIS_URL
+        sync: false
