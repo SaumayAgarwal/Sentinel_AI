@@ -27,7 +27,7 @@ console.log(`🚀 Starting SentinelAI Backend Services in Production (Gateway Po
 if (process.env.DATABASE_URL) {
   try {
     console.log('🗄️  Syncing Prisma schema with PostgreSQL...');
-    execSync('npx prisma db push --skip-generate', {
+    execSync('npx --no-install prisma db push --skip-generate', {
       cwd: path.join(rootDir, 'services/incident-service'),
       env: process.env,
       stdio: 'inherit',

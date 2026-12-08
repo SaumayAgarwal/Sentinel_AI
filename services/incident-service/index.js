@@ -19,38 +19,46 @@ try {
   logger.warn(`Prisma client init failed: ${e.message}`);
 }
 
-// Test DB connectivity once on startup
-const testDb = async () => {
+// Test DB connectivity on startup (with retries for serverless Postgres cold starts like Neon)
+const testDb = async (retries = 5, delayMs = 2000) => {
   if (!prisma) return;
-  try {
-    await prisma.$queryRaw`SELECT 1`;
-    dbAvailable = true;
-    logger.info('PostgreSQL: CONNECTED');
+  for (let attempt = 1; attempt <= retries; attempt++) {
     try {
-      await prisma.$executeRawUnsafe('CREATE EXTENSION IF NOT EXISTS vector;');
-      logger.info('PostgreSQL: pgvector extension is ENABLED');
+      await prisma.$queryRaw`SELECT 1`;
+      dbAvailable = true;
+      logger.info('PostgreSQL: CONNECTED');
       try {
-        await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS incident_embedding_vector_idx ON "IncidentEmbedding" USING hnsw (embedding vector_cosine_ops);');
-      } catch (idxErr) {
-        // HNSW index created or non-critical
+        await prisma.$executeRawUnsafe('CREATE EXTENSION IF NOT EXISTS vector;');
+        logger.info('PostgreSQL: pgvector extension is ENABLED');
+        try {
+          await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS incident_embedding_vector_idx ON "IncidentEmbedding" USING hnsw (embedding vector_cosine_ops);');
+        } catch (idxErr) {
+          // HNSW index created or non-critical
+        }
+      } catch (vecErr) {
+        logger.warn(`PostgreSQL pgvector extension unavailable (${vecErr.message}). Semantic RAG will fallback to RAG V1.`);
       }
-    } catch (vecErr) {
-      logger.warn(`PostgreSQL pgvector extension unavailable (${vecErr.message}). Semantic RAG will fallback to RAG V1.`);
-    }
 
-    // Auto-resolve any stale open incidents on boot so fresh failures generate incidents cleanly
-    try {
-      const staleUpdated = await prisma.incident.updateMany({
-        where: { status: { in: ['OPEN', 'ACKNOWLEDGED', 'INVESTIGATING', 'RECOVERING'] } },
-        data: { status: 'RESOLVED', resolvedAt: new Date() }
-      });
-      if (staleUpdated.count > 0) {
-        logger.info(`Auto-resolved ${staleUpdated.count} stale open incidents on startup.`);
+      // Auto-resolve any stale open incidents on boot so fresh failures generate incidents cleanly
+      try {
+        const staleUpdated = await prisma.incident.updateMany({
+          where: { status: { in: ['OPEN', 'ACKNOWLEDGED', 'INVESTIGATING', 'RECOVERING'] } },
+          data: { status: 'RESOLVED', resolvedAt: new Date() }
+        });
+        if (staleUpdated.count > 0) {
+          logger.info(`Auto-resolved ${staleUpdated.count} stale open incidents on startup.`);
+        }
+      } catch (cleanErr) {}
+      return;
+    } catch (err) {
+      dbAvailable = false;
+      if (attempt < retries) {
+        logger.warn(`PostgreSQL connection attempt ${attempt}/${retries} failed (${err.message}). Retrying in ${delayMs}ms...`);
+        await new Promise(r => setTimeout(r, delayMs));
+      } else {
+        logger.error(`❌ PostgreSQL is UNAVAILABLE: ${err.message}`);
       }
-    } catch (cleanErr) {}
-  } catch (err) {
-    dbAvailable = false;
-    logger.error(`❌ PostgreSQL is UNAVAILABLE on ${process.env.DATABASE_URL || 'localhost:5432'}: ${err.message}. Please ensure Docker container 'sentinelflow-postgres' is running.`);
+    }
   }
 };
 

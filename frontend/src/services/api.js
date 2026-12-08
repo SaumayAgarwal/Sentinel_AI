@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-const GATEWAY_URL = import.meta.env.VITE_API_URL || 'http://localhost:3009';
+const GATEWAY_URL = (import.meta.env.VITE_API_URL || 'http://localhost:3009').replace(/\/+$/, '');
 const isLocalhost = typeof window !== 'undefined' && ['localhost', '127.0.0.1'].includes(window.location.hostname);
 export { GATEWAY_URL };
 

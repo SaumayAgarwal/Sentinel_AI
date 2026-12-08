@@ -1,5 +1,11 @@
 node_modules
+**/.env
 .env
+.env.local
+.git
 dist
 build
 *.log
+prometheus
+grafana
+docker-compose.yml

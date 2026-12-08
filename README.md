@@ -1,4 +1,14 @@
-# SentinelAI — Autonomous AIOps & Incident Intelligence Platform
+---
+title: SentinelAI Backend
+emoji: ðŸ›¡ï¸
+colorFrom: cyan
+colorTo: purple
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
+# SentinelAI â€” Autonomous AIOps & Incident Intelligence Platform
 
 > **SentinelAI** is the AI-powered product layer built on top of **SentinelFlow**, an event-driven distributed platform for real-time microservice monitoring, automated incident management, and autonomous recovery. Built with Node.js microservices, Apache Kafka (KRaft mode), Redis, PostgreSQL, Prisma, Socket.IO, and React.
 
@@ -10,9 +20,9 @@
 |:---|:---|
 | **Multi-Project Monitoring** | Monitor multiple isolated projects simultaneously (E-Commerce & Banking Platform) |
 | **Real-Time Incident Detection** | Kafka-driven pipeline detects failures in seconds and raises incidents automatically |
-| **SentinelAI — RCA Agent** | LLM-powered root-cause analysis using live health, dependency graph, and real service logs |
-| **RAG V1 — Deterministic Retrieval** | Scores historical incidents by service, failure mode, and severity for grounded AI diagnosis |
-| **RAG V2 — Semantic Search** | pgvector cosine similarity retrieval over embedded canonical incident documents |
+| **SentinelAI â€” RCA Agent** | LLM-powered root-cause analysis using live health, dependency graph, and real service logs |
+| **RAG V1 â€” Deterministic Retrieval** | Scores historical incidents by service, failure mode, and severity for grounded AI diagnosis |
+| **RAG V2 â€” Semantic Search** | pgvector cosine similarity retrieval over embedded canonical incident documents |
 | **Autonomous Recovery** | Exponential backoff recovery with AI-gated approval before execution |
 | **Dead Letter Queue (DLQ)** | Failed Kafka events are captured, inspectable, and manually replayable |
 | **Project-Scoped Log Analysis** | Real structured logs tagged per project and service, fed directly into AI RCA context |
@@ -25,28 +35,28 @@
 
 ```
 +---------------------------------------------------------+
-¦                   React Dashboard (5173)                 ¦
-¦         Multi-Project UI · Real-Time Socket.IO           ¦
+Â¦                   React Dashboard (5173)                 Â¦
+Â¦         Multi-Project UI Â· Real-Time Socket.IO           Â¦
 +---------------------------------------------------------+
-                       ¦ Socket.IO / REST
+                       Â¦ Socket.IO / REST
 +----------------------?----------------------------------+
-¦         SentinelFlow — WebSocket Gateway (3009)          ¦
-¦   Project-Scoped REST API · Kafka-to-Socket.IO Bridge    ¦
-¦   Log Proxy (banking) · Admin Failure/Recovery Router    ¦
+Â¦         SentinelFlow â€” WebSocket Gateway (3009)          Â¦
+Â¦   Project-Scoped REST API Â· Kafka-to-Socket.IO Bridge    Â¦
+Â¦   Log Proxy (banking) Â· Admin Failure/Recovery Router    Â¦
 +---------------------------------------------------------+
-   ¦          ¦          ¦          ¦          ¦
+   Â¦          Â¦          Â¦          Â¦          Â¦
    ?          ?          ?          ?          ?
 Kafka      Monitor    Incident   Recovery  SentinelAI
 (9092)     (3005)     (3006)     (3007)    (3011)
-   ¦          ¦          ¦          ¦          ¦
-   ¦     PostgreSQL    Redis     PostgreSQL  Groq LLM
-   ¦       (5433)     (6379)      (5433)   + pgvector
-   ¦
-   +-- E-Commerce Services (3001–3004)
-   ¦   user · order · payment · inventory
-   ¦
-   +-- Banking Platform Services (3021–3025)
-       auth · account · transaction · fraud-detection · notification
+   Â¦          Â¦          Â¦          Â¦          Â¦
+   Â¦     PostgreSQL    Redis     PostgreSQL  Groq LLM
+   Â¦       (5433)     (6379)      (5433)   + pgvector
+   Â¦
+   +-- E-Commerce Services (3001â€“3004)
+   Â¦   user Â· order Â· payment Â· inventory
+   Â¦
+   +-- Banking Platform Services (3021â€“3025)
+       auth Â· account Â· transaction Â· fraud-detection Â· notification
 ```
 
 ---
@@ -56,19 +66,19 @@ Kafka      Monitor    Incident   Recovery  SentinelAI
 ```
 sentinelflow-platform/           ? SentinelFlow: the underlying platform
 +-- services/
-¦   +-- shared/                  # Shared logger, logStore, registry, Kafka, metrics
-¦   +-- user-service/            # E-Commerce: User management (Port 3001)
-¦   +-- order-service/           # E-Commerce: Order processing (Port 3002)
-¦   +-- payment-service/         # E-Commerce: Payment gateway (Port 3003)
-¦   +-- inventory-service/       # E-Commerce: Inventory management (Port 3004)
-¦   +-- banking-services/        # Banking Platform: 5 services (Ports 3021–3025)
-¦   +-- monitoring-service/      # Health poller for all projects (Port 3005)
-¦   +-- incident-service/        # Kafka consumer, Redis dedup, PostgreSQL (Port 3006)
-¦   +-- recovery-service/        # Exponential backoff recovery engine (Port 3007)
-¦   +-- notification-service/    # Alert dispatch & Redis buffer (Port 3008)
-¦   +-- websocket-gateway/       # Central API gateway & Socket.IO bridge (Port 3009)
-¦   +-- sentinel-ai/             # SentinelAI: AI RCA agent · RAG V1 · RAG V2 (Port 3011)
-+-- frontend/                    # React SPA — SentinelAI Dashboard (Vite, Port 5173)
+Â¦   +-- shared/                  # Shared logger, logStore, registry, Kafka, metrics
+Â¦   +-- user-service/            # E-Commerce: User management (Port 3001)
+Â¦   +-- order-service/           # E-Commerce: Order processing (Port 3002)
+Â¦   +-- payment-service/         # E-Commerce: Payment gateway (Port 3003)
+Â¦   +-- inventory-service/       # E-Commerce: Inventory management (Port 3004)
+Â¦   +-- banking-services/        # Banking Platform: 5 services (Ports 3021â€“3025)
+Â¦   +-- monitoring-service/      # Health poller for all projects (Port 3005)
+Â¦   +-- incident-service/        # Kafka consumer, Redis dedup, PostgreSQL (Port 3006)
+Â¦   +-- recovery-service/        # Exponential backoff recovery engine (Port 3007)
+Â¦   +-- notification-service/    # Alert dispatch & Redis buffer (Port 3008)
+Â¦   +-- websocket-gateway/       # Central API gateway & Socket.IO bridge (Port 3009)
+Â¦   +-- sentinel-ai/             # SentinelAI: AI RCA agent Â· RAG V1 Â· RAG V2 (Port 3011)
++-- frontend/                    # React SPA â€” SentinelAI Dashboard (Vite, Port 5173)
 +-- scripts/                     # Health checks, test suites, embedding backfill
 +-- grafana/                     # Pre-built Grafana dashboard provisioning
 +-- prometheus/                  # Prometheus scrape config
@@ -86,7 +96,7 @@ sentinelflow-platform/           ? SentinelFlow: the underlying platform
 docker compose up -d
 ```
 
-Starts: PostgreSQL (5433), Redis (6379), Kafka (9092 — KRaft mode), Prometheus (9090), Grafana (3000).
+Starts: PostgreSQL (5433), Redis (6379), Kafka (9092 â€” KRaft mode), Prometheus (9090), Grafana (3000).
 
 ### 2. Push Database Schema
 
@@ -174,28 +184,28 @@ PORT_BANKING_NOTIFICATION=3025
 | Fraud Detection Service | 3024 | AI risk scoring & anomaly detection |
 | Notification Service | 3025 | SMS/email alert dispatch |
 
-### SentinelFlow — Platform Services
+### SentinelFlow â€” Platform Services
 
 | Service | Port | Description |
 |:---|:---|:---|
 | Monitoring Service | 3005 | Health poller for all projects (2s interval) |
-| Incident Service | 3006 | Kafka consumer · Redis dedup · PostgreSQL |
+| Incident Service | 3006 | Kafka consumer Â· Redis dedup Â· PostgreSQL |
 | Recovery Service | 3007 | Exponential backoff recovery engine |
 | Notification Service | 3008 | Alert manager & Redis buffer |
-| WebSocket Gateway | 3009 | REST API · Kafka?Socket.IO bridge |
-| **SentinelAI** | 3011 | AI RCA agent · RAG · Recovery gating |
+| WebSocket Gateway | 3009 | REST API Â· Kafka?Socket.IO bridge |
+| **SentinelAI** | 3011 | AI RCA agent Â· RAG Â· Recovery gating |
 | SentinelAI Dashboard | 5173 | Real-time AIOps UI |
 
 ### Monitoring Stack
 
 | Tool | Port | Credentials |
 |:---|:---|:---|
-| Prometheus | 9090 | — |
+| Prometheus | 9090 | â€” |
 | Grafana | 3000 | `admin` / `sentinelflow` |
 
 ---
 
-## ?? SentinelAI — AI RCA Engine
+## ?? SentinelAI â€” AI RCA Engine
 
 SentinelAI is an autonomous investigation agent that activates the moment an incident is created by SentinelFlow.
 
@@ -203,20 +213,20 @@ SentinelAI is an autonomous investigation agent that activates the moment an inc
 
 ```
 Incident Created (by SentinelFlow)
-      ¦
+      Â¦
       ?
  Tool: getServiceHealth        ? Live HTTP health status
  Tool: getServiceDependencies  ? Dependency graph from registry
  Tool: getServiceLogs          ? Last 50 real structured logs (per project)
-      ¦
+      Â¦
       ?
  RAG V2: Semantic Search       ? pgvector cosine similarity over embedded incidents
-      ¦ (fallback if 0 results)
+      Â¦ (fallback if 0 results)
  RAG V1: Deterministic Search  ? Score historical incidents by service + failure mode
-      ¦
+      Â¦
       ?
  LLM (Groq / llama-3.3-70b)   ? Root-cause analysis with grounded historical evidence
-      ¦
+      Â¦
       ?
  Confidence >= threshold?
       +-- Yes ? Propose recovery action ? AI-gated approval ? SentinelFlow Recovery
@@ -236,14 +246,14 @@ Every service emits structured logs via Winston tagged with `projectId` and `ser
 
 | Project | Log Transport |
 |:---|:---|
-| `ecommerce-001` | Shared in-process `logStore` — gateway reads directly |
-| `banking-001` | Each service exposes `GET /internal/logs` — gateway proxies to the correct service port |
+| `ecommerce-001` | Shared in-process `logStore` â€” gateway reads directly |
+| `banking-001` | Each service exposes `GET /internal/logs` â€” gateway proxies to the correct service port |
 
 **Example log emitted during a failure injection:**
 ```json
 {
   "level": "error",
-  "message": "[transaction-service] FAILURE INJECTED — mode=DOWN",
+  "message": "[transaction-service] FAILURE INJECTED â€” mode=DOWN",
   "cause": "Simulated process crash or out-of-memory condition",
   "impact": "Downstream services depending on transaction-service will receive HTTP 503",
   "recommendation": "SentinelAI recovery agent should issue POST /admin/recovery",
@@ -260,9 +270,9 @@ SentinelAI's `getServiceLogs` tool fetches these logs and injects them into the 
 
 1. Open the **SentinelAI Dashboard** at `http://localhost:5173` and select a project.
 2. In **Interactive Demo Controls**, pick a service and a failure mode:
-   - **DOWN** — service returns `503`, all health checks fail
-   - **HIGH_ERROR_RATE** — 80% of requests return `500`
-   - **HIGH_LATENCY** — 2500ms artificial delay on all responses
+   - **DOWN** â€” service returns `503`, all health checks fail
+   - **HIGH_ERROR_RATE** â€” 80% of requests return `500`
+   - **HIGH_LATENCY** â€” 2500ms artificial delay on all responses
 3. Click **Simulate Failure**. The SentinelFlow cascade begins:
    - Monitoring Service detects consecutive failures ? publishes `SERVICE_DOWN` to Kafka
    - Incident Service consumes event ? deduplicates via Redis ? writes to PostgreSQL ? publishes `INCIDENT_CREATED`
@@ -289,7 +299,7 @@ npm run monitoring:logs
 
 | Panel | Metric |
 |:---|:---|
-| Service Health Status | `service_up{service="..."}` — UP/DOWN for all services |
+| Service Health Status | `service_up{service="..."}` â€” UP/DOWN for all services |
 | Request Rate | `rate(http_requests_total[1m])` |
 | Error Rate | `rate(http_errors_total[1m])` |
 | P95 Latency | `histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m]))` |
@@ -302,13 +312,13 @@ npm run monitoring:logs
 ## ?? Test Suites
 
 ```bash
-# Banking Platform — registry, topology, isolation, live HTTP probing
+# Banking Platform â€” registry, topology, isolation, live HTTP probing
 node scripts/test-banking-demo.js       # 19/19 tests
 
-# SentinelAI — agent, RAG V1, RAG V2 semantic, bounds, hallucination protection
+# SentinelAI â€” agent, RAG V1, RAG V2 semantic, bounds, hallucination protection
 node scripts/test-sentinel-ai.js        # 63/63 tests
 
-# Foundation — registry, Kafka envelopes, log store
+# Foundation â€” registry, Kafka envelopes, log store
 node scripts/verify-pre-ai.js          # 12/12 tests
 
 # Infrastructure connectivity
