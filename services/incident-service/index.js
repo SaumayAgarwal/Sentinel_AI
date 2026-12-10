@@ -39,141 +39,149 @@ const testDb = async (retries = 5, delayMs = 2000) => {
         logger.warn(`PostgreSQL pgvector extension unavailable (${vecErr.message}). Semantic RAG will fallback to RAG V1.`);
       }
 
-      // Auto-create schema tables if missing (avoids Neon PgBouncer advisory lock hangs from prisma db push)
+      // Auto-create/migrate schema tables (avoids Neon PgBouncer advisory lock hangs from prisma db push)
       try {
-        const reg = await prisma.$queryRawUnsafe(`SELECT to_regclass('public."Incident"') AS tbl`);
-        if (!reg?.[0]?.tbl) {
-          logger.info('PostgreSQL: Initializing SentinelFlow tables...');
-          const ddlStatements = [
-            `CREATE TABLE IF NOT EXISTS "Incident" (
-              "id" TEXT NOT NULL,
-              "incidentId" TEXT,
-              "projectId" TEXT NOT NULL DEFAULT 'ecommerce-001',
-              "serviceId" TEXT NOT NULL,
-              "serviceName" TEXT NOT NULL,
-              "type" TEXT NOT NULL,
-              "severity" TEXT NOT NULL,
-              "status" TEXT NOT NULL,
-              "reason" TEXT,
-              "recoveryStatus" TEXT,
-              "timeline" JSONB[] DEFAULT ARRAY[]::JSONB[],
-              "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-              "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-              "acknowledgedAt" TIMESTAMP(3),
-              "resolvedAt" TIMESTAMP(3),
-              "metadata" JSONB,
-              CONSTRAINT "Incident_pkey" PRIMARY KEY ("id")
-            );`,
-            `CREATE UNIQUE INDEX IF NOT EXISTS "Incident_incidentId_key" ON "Incident"("incidentId");`,
-            `CREATE INDEX IF NOT EXISTS "Incident_projectId_idx" ON "Incident"("projectId");`,
-            `CREATE INDEX IF NOT EXISTS "Incident_serviceId_idx" ON "Incident"("serviceId");`,
-            `CREATE INDEX IF NOT EXISTS "Incident_status_idx" ON "Incident"("status");`,
-            `CREATE TABLE IF NOT EXISTS "RecoveryAction" (
-              "id" TEXT NOT NULL,
-              "recoveryActionId" TEXT NOT NULL,
-              "projectId" TEXT NOT NULL DEFAULT 'ecommerce-001',
-              "incidentId" TEXT NOT NULL,
-              "serviceId" TEXT NOT NULL,
-              "actionType" TEXT NOT NULL,
-              "requestedBy" TEXT NOT NULL DEFAULT 'SYSTEM',
-              "status" TEXT NOT NULL DEFAULT 'PENDING',
-              "attempt" INTEGER NOT NULL DEFAULT 1,
-              "startedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-              "completedAt" TIMESTAMP(3),
-              "result" JSONB,
-              "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-              "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-              CONSTRAINT "RecoveryAction_pkey" PRIMARY KEY ("id"),
-              CONSTRAINT "RecoveryAction_incidentId_fkey" FOREIGN KEY ("incidentId") REFERENCES "Incident"("id") ON DELETE CASCADE ON UPDATE CASCADE
-            );`,
-            `CREATE UNIQUE INDEX IF NOT EXISTS "RecoveryAction_recoveryActionId_key" ON "RecoveryAction"("recoveryActionId");`,
-            `CREATE INDEX IF NOT EXISTS "RecoveryAction_projectId_idx" ON "RecoveryAction"("projectId");`,
-            `CREATE INDEX IF NOT EXISTS "RecoveryAction_incidentId_idx" ON "RecoveryAction"("incidentId");`,
-            `CREATE INDEX IF NOT EXISTS "RecoveryAction_serviceId_idx" ON "RecoveryAction"("serviceId");`,
-            `CREATE TABLE IF NOT EXISTS "ServiceEvent" (
-              "id" TEXT NOT NULL,
-              "projectId" TEXT NOT NULL DEFAULT 'ecommerce-001',
-              "serviceId" TEXT NOT NULL,
-              "eventType" TEXT NOT NULL,
-              "payload" JSONB NOT NULL,
-              "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-              CONSTRAINT "ServiceEvent_pkey" PRIMARY KEY ("id")
-            );`,
-            `CREATE INDEX IF NOT EXISTS "ServiceEvent_projectId_idx" ON "ServiceEvent"("projectId");`,
-            `CREATE INDEX IF NOT EXISTS "ServiceEvent_serviceId_idx" ON "ServiceEvent"("serviceId");`,
-            `CREATE TABLE IF NOT EXISTS "DlqEvent" (
-              "id" TEXT NOT NULL,
-              "eventId" TEXT NOT NULL,
-              "projectId" TEXT NOT NULL DEFAULT 'ecommerce-001',
-              "originalTopic" TEXT NOT NULL,
-              "eventType" TEXT NOT NULL,
-              "service" TEXT NOT NULL,
-              "payload" JSONB NOT NULL,
-              "retryCount" INTEGER NOT NULL DEFAULT 0,
-              "errorReason" TEXT NOT NULL,
-              "status" TEXT NOT NULL DEFAULT 'FAILED',
-              "firstFailureTimestamp" TIMESTAMP(3) NOT NULL,
-              "lastFailureTimestamp" TIMESTAMP(3) NOT NULL,
-              "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-              "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-              CONSTRAINT "DlqEvent_pkey" PRIMARY KEY ("id")
-            );`,
-            `CREATE UNIQUE INDEX IF NOT EXISTS "DlqEvent_eventId_key" ON "DlqEvent"("eventId");`,
-            `CREATE INDEX IF NOT EXISTS "DlqEvent_projectId_idx" ON "DlqEvent"("projectId");`,
-            `CREATE TABLE IF NOT EXISTS "AIInvestigation" (
-              "id" TEXT NOT NULL,
-              "investigationId" TEXT NOT NULL,
-              "projectId" TEXT NOT NULL DEFAULT 'ecommerce-001',
-              "incidentId" TEXT NOT NULL,
-              "serviceId" TEXT NOT NULL,
-              "status" TEXT NOT NULL DEFAULT 'PENDING',
-              "diagnosis" TEXT,
-              "rootCause" TEXT,
-              "confidence" DOUBLE PRECISION,
-              "severity" TEXT,
-              "evidence" JSONB,
-              "recommendation" JSONB,
-              "recovery" JSONB,
-              "llmCalls" INTEGER NOT NULL DEFAULT 0,
-              "toolCalls" INTEGER NOT NULL DEFAULT 0,
-              "startedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-              "completedAt" TIMESTAMP(3),
-              "error" TEXT,
-              "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-              "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-              CONSTRAINT "AIInvestigation_pkey" PRIMARY KEY ("id")
-            );`,
-            `CREATE UNIQUE INDEX IF NOT EXISTS "AIInvestigation_investigationId_key" ON "AIInvestigation"("investigationId");`,
-            `CREATE UNIQUE INDEX IF NOT EXISTS "AIInvestigation_incidentId_key" ON "AIInvestigation"("incidentId");`,
-            `CREATE INDEX IF NOT EXISTS "AIInvestigation_projectId_idx" ON "AIInvestigation"("projectId");`,
-            `CREATE INDEX IF NOT EXISTS "AIInvestigation_serviceId_idx" ON "AIInvestigation"("serviceId");`,
-            `CREATE INDEX IF NOT EXISTS "AIInvestigation_status_idx" ON "AIInvestigation"("status");`,
-            `CREATE TABLE IF NOT EXISTS "IncidentEmbedding" (
-              "id" TEXT NOT NULL,
-              "incidentId" TEXT NOT NULL,
-              "projectId" TEXT NOT NULL DEFAULT 'ecommerce-001',
-              "serviceId" TEXT NOT NULL,
-              "content" TEXT NOT NULL,
-              "embeddingModel" TEXT NOT NULL DEFAULT 'text-embedding-3-small',
-              ${pgvectorReady ? '"embedding" vector(1536),' : ''}
-              "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-              "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-              CONSTRAINT "IncidentEmbedding_pkey" PRIMARY KEY ("id")
-            );`,
-            `CREATE UNIQUE INDEX IF NOT EXISTS "IncidentEmbedding_incidentId_key" ON "IncidentEmbedding"("incidentId");`,
-            `CREATE INDEX IF NOT EXISTS "IncidentEmbedding_projectId_idx" ON "IncidentEmbedding"("projectId");`,
-            `CREATE INDEX IF NOT EXISTS "IncidentEmbedding_serviceId_idx" ON "IncidentEmbedding"("serviceId");`
-          ];
-          for (const stmt of ddlStatements) {
-            await prisma.$executeRawUnsafe(stmt);
-          }
-          logger.info('PostgreSQL: SentinelFlow schema initialized.');
+        logger.info('PostgreSQL: Verifying SentinelFlow schema tables & columns...');
+        const ddlStatements = [
+          `CREATE TABLE IF NOT EXISTS "Incident" (
+            "id" TEXT NOT NULL,
+            "incidentId" TEXT,
+            "projectId" TEXT NOT NULL DEFAULT 'ecommerce-001',
+            "serviceId" TEXT NOT NULL,
+            "serviceName" TEXT NOT NULL,
+            "type" TEXT NOT NULL,
+            "severity" TEXT NOT NULL,
+            "status" TEXT NOT NULL,
+            "reason" TEXT,
+            "recoveryStatus" TEXT,
+            "timeline" JSONB[] DEFAULT ARRAY[]::JSONB[],
+            "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            "acknowledgedAt" TIMESTAMP(3),
+            "resolvedAt" TIMESTAMP(3),
+            "metadata" JSONB,
+            CONSTRAINT "Incident_pkey" PRIMARY KEY ("id")
+          );`,
+          `ALTER TABLE "Incident" ADD COLUMN IF NOT EXISTS "incidentId" TEXT;`,
+          `ALTER TABLE "Incident" ADD COLUMN IF NOT EXISTS "projectId" TEXT NOT NULL DEFAULT 'ecommerce-001';`,
+          `ALTER TABLE "Incident" ADD COLUMN IF NOT EXISTS "serviceId" TEXT NOT NULL DEFAULT 'unknown';`,
+          `ALTER TABLE "Incident" ADD COLUMN IF NOT EXISTS "serviceName" TEXT NOT NULL DEFAULT 'unknown';`,
+          `ALTER TABLE "Incident" ADD COLUMN IF NOT EXISTS "reason" TEXT;`,
+          `ALTER TABLE "Incident" ADD COLUMN IF NOT EXISTS "recoveryStatus" TEXT;`,
+          `ALTER TABLE "Incident" ADD COLUMN IF NOT EXISTS "timeline" JSONB[] DEFAULT ARRAY[]::JSONB[];`,
+          `ALTER TABLE "Incident" ADD COLUMN IF NOT EXISTS "acknowledgedAt" TIMESTAMP(3);`,
+          `ALTER TABLE "Incident" ADD COLUMN IF NOT EXISTS "resolvedAt" TIMESTAMP(3);`,
+          `ALTER TABLE "Incident" ADD COLUMN IF NOT EXISTS "metadata" JSONB;`,
+          `CREATE UNIQUE INDEX IF NOT EXISTS "Incident_incidentId_key" ON "Incident"("incidentId");`,
+          `CREATE INDEX IF NOT EXISTS "Incident_projectId_idx" ON "Incident"("projectId");`,
+          `CREATE INDEX IF NOT EXISTS "Incident_serviceId_idx" ON "Incident"("serviceId");`,
+          `CREATE INDEX IF NOT EXISTS "Incident_status_idx" ON "Incident"("status");`,
+          `CREATE TABLE IF NOT EXISTS "RecoveryAction" (
+            "id" TEXT NOT NULL,
+            "recoveryActionId" TEXT NOT NULL,
+            "projectId" TEXT NOT NULL DEFAULT 'ecommerce-001',
+            "incidentId" TEXT NOT NULL,
+            "serviceId" TEXT NOT NULL,
+            "actionType" TEXT NOT NULL,
+            "requestedBy" TEXT NOT NULL DEFAULT 'SYSTEM',
+            "status" TEXT NOT NULL DEFAULT 'PENDING',
+            "attempt" INTEGER NOT NULL DEFAULT 1,
+            "startedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            "completedAt" TIMESTAMP(3),
+            "result" JSONB,
+            "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT "RecoveryAction_pkey" PRIMARY KEY ("id"),
+            CONSTRAINT "RecoveryAction_incidentId_fkey" FOREIGN KEY ("incidentId") REFERENCES "Incident"("id") ON DELETE CASCADE ON UPDATE CASCADE
+          );`,
+          `CREATE UNIQUE INDEX IF NOT EXISTS "RecoveryAction_recoveryActionId_key" ON "RecoveryAction"("recoveryActionId");`,
+          `CREATE INDEX IF NOT EXISTS "RecoveryAction_projectId_idx" ON "RecoveryAction"("projectId");`,
+          `CREATE INDEX IF NOT EXISTS "RecoveryAction_incidentId_idx" ON "RecoveryAction"("incidentId");`,
+          `CREATE INDEX IF NOT EXISTS "RecoveryAction_serviceId_idx" ON "RecoveryAction"("serviceId");`,
+          `CREATE TABLE IF NOT EXISTS "ServiceEvent" (
+            "id" TEXT NOT NULL,
+            "projectId" TEXT NOT NULL DEFAULT 'ecommerce-001',
+            "serviceId" TEXT NOT NULL,
+            "eventType" TEXT NOT NULL,
+            "payload" JSONB NOT NULL,
+            "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT "ServiceEvent_pkey" PRIMARY KEY ("id")
+          );`,
+          `CREATE INDEX IF NOT EXISTS "ServiceEvent_projectId_idx" ON "ServiceEvent"("projectId");`,
+          `CREATE INDEX IF NOT EXISTS "ServiceEvent_serviceId_idx" ON "ServiceEvent"("serviceId");`,
+          `CREATE TABLE IF NOT EXISTS "DlqEvent" (
+            "id" TEXT NOT NULL,
+            "eventId" TEXT NOT NULL,
+            "projectId" TEXT NOT NULL DEFAULT 'ecommerce-001',
+            "originalTopic" TEXT NOT NULL,
+            "eventType" TEXT NOT NULL,
+            "service" TEXT NOT NULL,
+            "payload" JSONB NOT NULL,
+            "retryCount" INTEGER NOT NULL DEFAULT 0,
+            "errorReason" TEXT NOT NULL,
+            "status" TEXT NOT NULL DEFAULT 'FAILED',
+            "firstFailureTimestamp" TIMESTAMP(3) NOT NULL,
+            "lastFailureTimestamp" TIMESTAMP(3) NOT NULL,
+            "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT "DlqEvent_pkey" PRIMARY KEY ("id")
+          );`,
+          `ALTER TABLE "DlqEvent" ADD COLUMN IF NOT EXISTS "projectId" TEXT NOT NULL DEFAULT 'ecommerce-001';`,
+          `CREATE UNIQUE INDEX IF NOT EXISTS "DlqEvent_eventId_key" ON "DlqEvent"("eventId");`,
+          `CREATE INDEX IF NOT EXISTS "DlqEvent_projectId_idx" ON "DlqEvent"("projectId");`,
+          `CREATE TABLE IF NOT EXISTS "AIInvestigation" (
+            "id" TEXT NOT NULL,
+            "investigationId" TEXT NOT NULL,
+            "projectId" TEXT NOT NULL DEFAULT 'ecommerce-001',
+            "incidentId" TEXT NOT NULL,
+            "serviceId" TEXT NOT NULL,
+            "status" TEXT NOT NULL DEFAULT 'PENDING',
+            "diagnosis" TEXT,
+            "rootCause" TEXT,
+            "confidence" DOUBLE PRECISION,
+            "severity" TEXT,
+            "evidence" JSONB,
+            "recommendation" JSONB,
+            "recovery" JSONB,
+            "llmCalls" INTEGER NOT NULL DEFAULT 0,
+            "toolCalls" INTEGER NOT NULL DEFAULT 0,
+            "startedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            "completedAt" TIMESTAMP(3),
+            "error" TEXT,
+            "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT "AIInvestigation_pkey" PRIMARY KEY ("id")
+          );`,
+          `CREATE UNIQUE INDEX IF NOT EXISTS "AIInvestigation_investigationId_key" ON "AIInvestigation"("investigationId");`,
+          `CREATE UNIQUE INDEX IF NOT EXISTS "AIInvestigation_incidentId_key" ON "AIInvestigation"("incidentId");`,
+          `CREATE INDEX IF NOT EXISTS "AIInvestigation_projectId_idx" ON "AIInvestigation"("projectId");`,
+          `CREATE INDEX IF NOT EXISTS "AIInvestigation_serviceId_idx" ON "AIInvestigation"("serviceId");`,
+          `CREATE INDEX IF NOT EXISTS "AIInvestigation_status_idx" ON "AIInvestigation"("status");`,
+          `CREATE TABLE IF NOT EXISTS "IncidentEmbedding" (
+            "id" TEXT NOT NULL,
+            "incidentId" TEXT NOT NULL,
+            "projectId" TEXT NOT NULL DEFAULT 'ecommerce-001',
+            "serviceId" TEXT NOT NULL,
+            "content" TEXT NOT NULL,
+            "embeddingModel" TEXT NOT NULL DEFAULT 'text-embedding-3-small',
+            ${pgvectorReady ? '"embedding" vector(1536),' : ''}
+            "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT "IncidentEmbedding_pkey" PRIMARY KEY ("id")
+          );`,
+          `CREATE UNIQUE INDEX IF NOT EXISTS "IncidentEmbedding_incidentId_key" ON "IncidentEmbedding"("incidentId");`,
+          `CREATE INDEX IF NOT EXISTS "IncidentEmbedding_projectId_idx" ON "IncidentEmbedding"("projectId");`,
+          `CREATE INDEX IF NOT EXISTS "IncidentEmbedding_serviceId_idx" ON "IncidentEmbedding"("serviceId");`
+        ];
+        for (const stmt of ddlStatements) {
+          await prisma.$executeRawUnsafe(stmt);
         }
-        // Verify Incident table is queryable by Prisma
-        await prisma.incident.count();
+        // Verify full Incident row selection works (catches any column/type mismatch)
+        await prisma.incident.findMany({ take: 1 });
+        logger.info('PostgreSQL: SentinelFlow schema verified.');
       } catch (pushErr) {
-        lastDbError = pushErr.message;
-        logger.warn(`PostgreSQL schema init notice: ${pushErr.message}`);
+        lastDbError = (pushErr.message || 'Schema verification failed').replace(/:[^:@\s]+@/g, ':***@').split('\n').slice(0, 4).join(' ');
+        logger.warn(`PostgreSQL schema init notice: ${lastDbError}`);
       }
 
       try {
@@ -618,7 +626,8 @@ const createIncident = async (eventData) => {
     });
   } catch (err) {
     activeIncidentMap.delete(dedupKey);
-    logger.error(`Prisma create failed: ${err.message}`);
+    lastDbError = (err.message || 'Prisma create failed').replace(/:[^:@\s]+@/g, ':***@').split('\n').slice(0, 4).join(' ');
+    logger.error(`Prisma create failed: ${lastDbError}`);
     throw err;
   }
 
@@ -940,7 +949,8 @@ app.get('/api/metrics/sre', async (req, res) => {
       resolvedIncidents: resolvedIncidents.length
     });
   } catch (err) {
-    logger.warn(`Error computing SRE metrics: ${err.message}`);
+    lastDbError = (err.message || 'SRE query failed').replace(/:[^:@\s]+@/g, ':***@').split('\n').slice(0, 4).join(' ');
+    logger.warn(`Error computing SRE metrics: ${lastDbError}`);
     res.json({ mttdSeconds: 2.0, mttrSeconds: 6.0, availabilityPercent: 100.0, recoverySuccessRatePercent: 100.0, totalIncidents: 0, resolvedIncidents: 0 });
   }
 });
